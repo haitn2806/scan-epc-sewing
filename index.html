@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>SCAN EPC</title>
+    <link rel="stylesheet" href="./assets/main.css" />
+  </head>
+  <body>
+
+    <div id="update-container" 
+     style="display:none; position:fixed; bottom:20px; right:20px; 
+            background:#333; color:#fff; padding:15px 20px; 
+            border-radius:8px; z-index:2000;">
+  <p id="update-message"></p>
+  <button id="restart-button" 
+          style="display:none; margin-top:10px; background:#4caf50; 
+                 border:none; padding:8px 15px; border-radius:5px; cursor:pointer;">
+    Khởi động lại để cập nhật
+  </button>
+</div>
+ <div id="startup-loading" 
+     style="position: fixed; top:0; left:0; width:100%; height:100%; 
+            background: linear-gradient(135deg, #a8e063, #56ab2f); 
+            color:#fff; display:flex; 
+            flex-direction:column; justify-content:center; align-items:center; 
+            font-size:20px; z-index:2000; 
+            opacity:1; transition: opacity 1s ease;">
+    
+<div style="width:300px; height:25px; border:2px solid #fff; border-radius:5px; position:relative;">
+  <div id="progress-bar"></div>
+  <img id="progress-logo" src="./assets/logo.png"
+       style="position:absolute; bottom:100%; left:0%; transform:translate(-50%, 0); height:40px;">
+</div>
+    <p id="progress-text" style="margin-top:10px;">Loading 0%</p>
+  </div>
+    <div id="error-modal" class="modal" style="display: none">
+      <div class="modal-content">
+        <span class="close-btn">&times;</span>
+        <h3 id="list-error"></h3>
+        <div id="error-list">
+          <table>
+            <thead>
+              <tr>
+                <th class="epc"></th>
+                <th class="function"></th>
+              </tr>
+            </thead>
+            <tbody id="error-table-body"></tbody>
+          </table>
+        </div>
+        <button id="close-modal-btn" hidden>Close</button>
+      </div>
+      </div>
+      <div id="last-modal" class="modal" style="display: none">
+      <div class="modal-content">
+        <span class="close-last-btn">&times;</span>
+        <h3 id="epc-scanned"></h3>
+        <div id="last-list">
+          <table>
+            <thead>
+              <tr>
+                <th class="epc"></th>
+                <th class="function"></th>
+              </tr>
+            </thead>
+            <tbody id="last-table-body"></tbody>
+          </table>
+        </div>
+        <button id="close-last-btn" hidden>Close</button>
+      </div>
+      </div>
+    </div>
+
+    <div
+      id="loading-indicator"
+      style="
+        display: flex;
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.5);
+        color: white;
+        display: none;
+        justify-content: center;
+        align-items: center;
+        font-size: 24px;
+        z-index: 1000;
+      "
+    >
+      <span>Đã có mạng trở lại, đang đồng bộ dữ liệu, vui lòng chờ...</span>
+    </div>
+    <div id="success-animation" class="hidden">+1</div>
+
+    <div class="flex-container-header">
+      <div class="box-1-imgbox">
+        <img src="./assets/logo.png" alt="" />
+      </div>
+      <div class="box-1-imgbox">
+        <h2>Station</h2>
+        <div id="app-version" style="position: absolute; bottom: 10px; right: 10px; color: gray;"></div>
+
+      </div>
+      <div class="box-1-imgbox-check">
+        <div id="networkButton">
+          <div id="status"></div>
+        </div>
+        <!-- <div id="db-status">Checking database...</div> -->
+        <div id="timer"></div>
+        <!-- Button to show network status -->
+      </div>
+    </div>
+    <div class="flex-container">
+      <div class="box-1">
+        <div class="box-1-text">
+          <!-- <button id="call-procedure-btn">Call Stored Procedure</button> -->
+          <!-- <div class="box-1-text-top">
+            <h3>Số lượng đóng gói</h3>
+            <h3 id="data-count-cus">Loading...</h3>
+          </div> -->
+          <div class="box-1-text-bot">
+            <h3 class="sltc" id="qty-count"></h3>
+            <h3 id="data-count">Loading...</h3>
+
+              
+
+            
+          </div>
+        </div>
+      </div>
+      <div class="box-3">
+
+        <div class="error-epc-btn-div">
+          <button class="last-epc-btn">
+            <span id="epc-pre"></span> <span id="last-count">0</span>
+          </button>
+          <h2> <span id="qty-target"></span> <span id="target-count">0</span></h2>
+          <button class="error-epc-btn">
+           <span id="epc-error"></span><span id="error-count">0</span>
+          </button>
+        </div>
+        <div class="box-2-epc">
+          <input placeholder="EPC CODE..." id="epc-code" type="text" />
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th >EPC</th>
+              <th id="Size"></th>
+              <th id="Mono"></th>
+              <th id="Action"></th>
+            </tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <script src="./renderer.js"></script>
+    <script src="./offline.js"></script>
+  </body>
+</html>
