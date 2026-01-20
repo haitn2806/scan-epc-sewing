@@ -22,5 +22,13 @@
   "atTime": "Lúc",
   "statusNetworkOnline": "Network Status: Online",
   "statusNetworkOffline": "Network Status: Offline",
-  "qty-cus" : "Số lượng đóng gói"
+  "qty-cus" : "Số lượng đóng gói",
+  "checkVersion":"Đang kiểm tra thông tin phiên bản...",
+  "newVersion":"🔔 Có phiên bản mới! Bạn có muốn cập nhật ngay không?",
+   "download":"⏳ Đang tải ...",
+   "done":"✅ Bản cập nhật đã tải xong!",
+   "restart":"Khởi động lại để cập nhật"
+
+
+
 }

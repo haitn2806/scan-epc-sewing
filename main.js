@@ -1,26 +1,106 @@
 const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 const log = require("electron-log");
 const sql = require("mssql");
+
+
+
 const Datastore = require("nedb");
 const path = require("path");
 const os = require("os");
 const fs = require("fs");
-require("dotenv").config({ path: `${__dirname}/.env` });
+const { autoUpdater } = require("electron-updater");  // 👈 thiếu dòng này
+const dns = require("dns");
 
 
+// Lấy đường dẫn userData (AppData/Roaming trên Windows)
+const envPath = "C:\\scan-epc\\.env";   // 👈 đường dẫn tuyệt đối tới file .env
+require("dotenv").config({ path: envPath });
 
+// require("dotenv").config({ path: `${__dirname}/.env` });
+
+
+autoUpdater.autoDownload = false;
+
+autoUpdater.logger = log;
+autoUpdater.logger.transports.file.level = "debug";
+log.info("App starting...");
+
+app.whenReady().then(() => {
+  createWindow();
+
+  if (app.isPackaged) {
+    // chỉ check thôi, không download
+    autoUpdater.checkForUpdates();  
+  }
+
+  autoUpdater.on("update-available", () => {
+    // chỉ báo cho renderer là có bản mới
+    mainWindow?.webContents.send("update_status", "available");
+  });
+
+  autoUpdater.on("update-not-available", () => {
+    mainWindow?.webContents.send("update_status", "not-available");
+  });
+
+  autoUpdater.on("error", () => {
+    mainWindow?.webContents.send("update_status", "error");
+  });
+
+  autoUpdater.on("download-progress", (progress) => {
+    mainWindow?.webContents.send("download_progress", progress);
+  });
+
+  autoUpdater.on("update-downloaded", () => {
+    mainWindow?.webContents.send("update_ready");
+  });
+});
+
+
+const todayStr = new Date().toISOString().slice(0, 10);
 // ===== Load cấu hình =====
 const dbDir = path.join(__dirname, "db");
 if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
 
 // 👉 Sửa dòng này để file nằm trong folder 'db'
-const dbPath = path.join(dbDir, "offline.db");
-
+const dbPath = path.join(dbDir, `offline_${todayStr}.db`);
 const db = new Datastore({ filename: dbPath, autoload: true });
 
 const stationNos = process.env.STATION_NO;
 const factoryCodes = process.env.FACTORY_CODE;
 const stationNoCus = process.env.STATION_NO_CUS;
+
+
+let poolPromise;
+
+function getPool() {
+  if (!poolPromise) {
+    poolPromise = new sql.ConnectionPool(config)
+      .connect()
+      .then(pool => {
+        console.log("✅ SQL Server connected, pool ready");
+        return pool;
+      })
+      .catch(err => {
+        poolPromise = null; // reset nếu lỗi
+        console.error("❌ DB Connection Failed:", err);
+        throw err;
+      });
+  }
+  return poolPromise;
+}
+
+
+app.on("before-quit", async () => {
+  if (poolPromise) {
+    try {
+      const pool = await poolPromise;
+      await pool.close();
+      console.log("🔒 SQL pool closed");
+    } catch (err) {
+      console.error("❌ Error closing pool:", err);
+    }
+  }
+});
 
 // ===== Lấy địa chỉ IP local =====
 function getLocalIP() {
@@ -36,6 +116,8 @@ function getLocalIP() {
 }
 const ipLocal = getLocalIP();
 
+
+
 // ===== Cấu hình kết nối SQL Server =====
 const config = {
   user: process.env.DB_USERNAME,
@@ -43,6 +125,11 @@ const config = {
   server: process.env.DB_HOST,
   database: process.env.DB_DATABASE,
   port: 1433,
+  pool: {
+    max: 20, // số connection tối đa cho 1 máy
+    min: 0,
+    idleTimeoutMillis: 30000,
+  },
   options: {
     encrypt: false,
     enableArithAbort: true,
@@ -52,10 +139,6 @@ const config = {
 
 let mainWindow;
 let isOnline = true;
-
-ipcMain.on("network-status", (event, status) => {
-  isOnline = status;
-});
 
 // ===== Tạo cửa sổ chính =====
 function createWindow() {
@@ -73,7 +156,7 @@ function createWindow() {
 }
 
 // ===== Sự kiện app ready =====
-app.whenReady().then(createWindow);
+
 
 // ===== Đóng app nếu không phải macOS =====
 app.on("window-all-closed", () => {
@@ -87,7 +170,7 @@ ipcMain.handle(
   async (event, procedureName, params) => {
     try {
       // Kết nối đến SQL Server
-      const pool = await sql.connect(config);
+      const pool = await getPool();
 
       // Tạo truy vấn với thủ tục lưu trữ
       const request = pool.request();
@@ -101,7 +184,7 @@ ipcMain.handle(
       console.error("Lỗi gọi thủ tục lưu trữ:", error.message);
       throw error;
     } finally {
-      await sql.close(); // Đóng kết nối
+       ; // Đóng kết nối
     }
   }
 );
@@ -109,7 +192,7 @@ ipcMain.handle(
 // Đếm số lượng tem bên mình
 ipcMain.handle("get-data-count", async (event, factoryCode, stationNo) => {
   try {
-    const pool = await sql.connect(config);
+    const pool = await getPool();
     const query = `
      DECLARE @DayNow DATETIME = CAST(GETDATE() AS DATE);
 
@@ -127,7 +210,7 @@ WHERE
       .input("StationNo", sql.NVarChar, stationNos)
       .query(query);
 
-    await sql.close();
+     ;
 
     // Trả về số liệu đếm
     return { success: true, count: result.recordset[0].dataCounts };
@@ -192,7 +275,7 @@ ipcMain.handle("call-sp-upsert-epc", async (event, epc, stationNo) => {
 
   // Nếu online, xử lý logic SQL Server
   try {
-    const pool = await sql.connect(config);
+    const pool = await getPool();
     const result = await pool
       .request()
       .input("EPC", sql.NVarChar, epc)
@@ -221,7 +304,7 @@ ipcMain.handle("call-sp-upsert-epc", async (event, epc, stationNo) => {
     console.error("Error executing stored procedure:", err.message);
     return { success: false, message: "Error executing stored procedure." };
   } finally {
-    sql.close();
+      
   }
 });
 
@@ -229,13 +312,13 @@ ipcMain.handle(
   "get-top-epc-records",
   async (event, factoryCode, stationNo, dayNow) => {
     try {
-      const pool = await sql.connect(config);
+      const pool = await getPool();
 
       const query = ` 
        DECLARE @DayNow DATETIME = CAST(GETDATE() AS DATE);
         SELECT TOP 10 r.EPC_Code, r.size_code, r.mo_no, r.matchkeyid, r.created
         FROM dv_RFIDrecordmst r
-        WHERE StationNo LIKE @StationNo
+        WHERE StationNo = @StationNo
           AND record_time > @DayNow
         ORDER BY COALESCE(r.updated, r.record_time) DESC;
         `;
@@ -246,7 +329,7 @@ ipcMain.handle(
         .input("StationNo", sql.NVarChar, stationNos)
         .query(query);
 
-      await sql.close();
+       ;
 
       return { success: true, records: result.recordset };
     } catch (error) {
@@ -257,7 +340,7 @@ ipcMain.handle(
 );
 ipcMain.handle("get-infor", async (event, epc) => {
   try {
-    const pool = await sql.connect(config);
+    const pool = await getPool();
 
     const query = `
       SELECT dr.mo_no, dr.size_numcode  
@@ -271,7 +354,7 @@ ipcMain.handle("get-infor", async (event, epc) => {
       .input("epc", sql.NVarChar, epc)
       .query(query);
 
-    await sql.close();
+     ;
 
     return { success: true, record: result.recordset[0] || null };
   } catch (error) {
@@ -292,7 +375,7 @@ ipcMain.handle(
   async (event, matchkeyid, stationNo, epcCode) => {
     try {
       console.log(matchkeyid, "keyidkeyid");
-      const pool = await sql.connect(config);
+      const pool = await getPool();
 
       // Tạo truy vấn xóa từ bảng dv_RFIDrecordmst
       const deleteQueryMain = `
@@ -319,7 +402,7 @@ ipcMain.handle(
         .input("StationNo", sql.NVarChar, stationNos)
         .query(deleteQueryBackup);
 
-      await sql.close();
+       ;
       const logEntry = `[${new Date().toISOString()}] Matchkeyid Deleted: ${matchkeyid}, EPC: ${epcCode}, stationNo: ${stationNo}\n`;
       fs.appendFileSync(logDeleteFilePath, logEntry);
 
@@ -345,7 +428,7 @@ ipcMain.handle("show-confirm-dialog", async (event, message) => {
 
 ipcMain.handle("get-qty-target", async (event, message) => {
   try {
-    const pool = await sql.connect(config);
+    const pool = await getPool();
 
     const query = `
       SELECT TOP 1 a.pr_qty 
@@ -361,7 +444,7 @@ ipcMain.handle("get-qty-target", async (event, message) => {
       .query(query);
     console.log(stationNos);
 
-    await sql.close();
+     ;
 
     return { success: true, record: result.recordset[0] || null };
   } catch (error) {
@@ -392,7 +475,7 @@ ipcMain.handle("sync-offline-data", async () => {
       return { success: true, message: "No data to sync." };
     }
 
-    const pool = await sql.connect(config);
+    const pool = await getPool();
 
     for (const row of rows) {
       try {
@@ -419,7 +502,7 @@ ipcMain.handle("sync-offline-data", async () => {
       }
     }
 
-    await sql.close();
+     ;
     return { success: true, message: "Sync completed successfully." };
   } catch (error) {
     console.error("❌ Error during sync:", error.message);
@@ -438,16 +521,15 @@ ipcMain.handle("get-station-name", async (event, { stationNo, lang }) => {
   const columnName = langColumnMap[lang] || "English";
 
   try {
-    await sql.connect(config);
-    const query = `
-      SELECT TOP 1 [${columnName}] AS StationName
-      FROM dv_rfidreader
-      WHERE device_name = @stationNo
-    `;
-    const request = new sql.Request();
-    request.input("stationNo", sql.VarChar, stationNo);
-
-    const result = await request.query(query);
+   const pool = await getPool();
+const result = await pool
+  .request()
+  .input("stationNo", sql.VarChar, stationNo)
+  .query(`
+    SELECT TOP 1 [${columnName}] AS StationName
+    FROM dv_rfidreader
+    WHERE device_name = @stationNo
+  `);
     if (result.recordset.length > 0) {
       return result.recordset[0].StationName;
     } else {
@@ -460,5 +542,121 @@ ipcMain.handle("get-station-name", async (event, { stationNo, lang }) => {
 });
 
 ipcMain.handle("get_app_version", () => {
-  return process.env.VERSION_APP || app.getVersion();
+  return app.getVersion();
 });
+
+
+
+
+
+ipcMain.on("start_update_download", () => {
+  autoUpdater.downloadUpdate();
+});
+
+ipcMain.on("install_update", () => {
+  autoUpdater.quitAndInstall();
+});
+
+function checkOnlineDNS() {
+  const domains = ["google.com", "microsoft.com", "cloudflare.com"];
+  
+  return new Promise((resolve) => {
+    let resolved = false;
+
+    const timer = setTimeout(() => {
+      if (!resolved) resolve(false);
+    }, 2000);
+
+    domains.forEach((domain) => {
+      dns.lookup(domain, (err) => {
+        if (!resolved && !err) {
+          resolved = true;
+          clearTimeout(timer);   // ✅ cleanup timeout
+          resolve(true);
+        }
+      });
+    });
+  });
+}
+
+// ===== IPC để renderer hỏi trạng thái mạng =====
+ipcMain.handle("get-network-status", async () => {
+  isOnline = await checkOnlineDNS();
+  return isOnline;
+});
+
+
+
+// ===== Hàm test network latency =====
+async function testNetwork() {
+   const domains = ["google.com", "microsoft.com", "cloudflare.com"];
+  const trials = 10; // số lần thử liên tiếp
+  const results = [];
+
+  for (let i = 0; i < trials; i++) {
+    const start = Date.now();
+    try {
+      await new Promise((resolve, reject) => {
+        dns.lookup(domains[i % domains.length], (err) => (err ? reject(err) : resolve()));
+      });
+      results.push(Date.now() - start);
+    } catch {
+      results.push(null); // null = lỗi
+    }
+    await new Promise(r => setTimeout(r, 300)); // nghỉ 300ms giữa các lần
+  }
+
+  // Tính toán
+  const valid = results.filter(r => r !== null);
+  const failed = results.length - valid.length;
+
+  const avg = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
+  const max = valid.length ? Math.max(...valid) : null;
+  const min = valid.length ? Math.min(...valid) : null;
+  const jitter = valid.length > 1
+    ? Math.max(...valid.map((v, i) => i > 0 ? Math.abs(v - valid[i-1]) : 0))
+    : 0;
+
+  return {
+    attempts: results.length,
+    success: valid.length,
+    failed,
+    average: avg,
+    min,
+    max,
+    jitter,
+    unstable: failed > 0 || jitter > 100 // 100ms chênh lệch coi như chập chờn
+  };
+}
+
+// ===== Hàm test database latency =====
+async function testDatabase() {
+  const trials = [];
+  for (let i = 0; i < 3; i++) {
+    const start = Date.now();
+    try {
+    const pool = await getPool();
+await pool.request().query("SELECT 1"); 
+      trials.push(Date.now() - start);
+    } catch (err) {
+      trials.push(null);
+    }
+  }
+
+  const valid = trials.filter((t) => t !== null);
+  return {
+    average: valid.length
+      ? valid.reduce((a, b) => a + b, 0) / valid.length
+      : null,
+    details: trials,
+  };
+}
+
+// ===== IPC để renderer gọi chuẩn đoán =====
+ipcMain.handle("run-diagnose", async () => {
+  const net = await testNetwork();
+  const db = await testDatabase();
+  return { network: net, database: db };
+});
+
+

@@ -2,42 +2,42 @@ const { ipcRenderer } = require("electron");
 const Datastore = require("nedb");
 const path = require("path");
 const fs = require("fs");
-require("dotenv").config({ path: path.join(__dirname, ".env") });
+
+const envPath = "C:\\scan-epc\\.env";   // 👈 đường dẫn tuyệt đối tới file .env
+require("dotenv").config({ path: envPath });
+console.log("Đang load env từ:", envPath);
+console.log("DB_HOST =", process.env.DB_HOST);
 
 // ************ Cấu hình ngôn ngữ ************ //
 const lang = process.env.LANGUAGE || "en";
 console.log(lang,'lang')
-ipcRenderer.on("download_progress", (e, progress) => {
-  const percent = Math.floor(progress.percent);
-  console.log(`Downloading: ${percent}%`);
-});
 
-ipcRenderer.on("update_available", () => {
-  console.log("Có bản cập nhật mới, đang tải...");
-});
+const scannedToday = new Set();
 
-ipcRenderer.on("update_downloaded", () => {
-  console.log("Đã tải xong, chuẩn bị cài...");
-});
+let currentDict = {};
 
-ipcRenderer.on("log", (e, msg) => {
-  console.log(msg);
-});
 
-ipcRenderer.on("update_available", () => {
-  alert("🔔 Có bản cập nhật mới. Ứng dụng sẽ tự động tải xuống...");
-});
-
-// Khi tải xong bản cập nhật
-ipcRenderer.on("update_downloaded", () => {
-  const confirmUpdate = confirm("✅ Đã tải xong bản cập nhật. Cập nhật ngay?");
-  if (confirmUpdate) {
-    ipcRenderer.send("install_update");
-  }
-});
 async function displayVersion() {
   const version = await ipcRenderer.invoke("get_app_version");
-  document.getElementById("app-version").innerText = `Version: ${version}`;
+
+  // set title
+  document.title = `SCAN EPC - 阿海  v${version} - 2026`;
+}
+
+function moveEpcRowToTop(epcCode) {
+  // ưu tiên theo data-epc
+  let row = tableBody.querySelector(`tr[data-epc="${epcCode}"]`);
+
+  // fallback: tìm theo text cột 1
+  if (!row) {
+    row = [...tableBody.querySelectorAll("tr")].find(
+      r => r.cells?.[0]?.textContent === epcCode
+    );
+  }
+
+  if (row && tableBody.firstChild !== row) {
+    tableBody.insertBefore(row, tableBody.firstChild);
+  }
 }
 
 
@@ -56,7 +56,7 @@ window.addEventListener("DOMContentLoaded", () => {
   const interval = setInterval(() => {
     if (paused) return;
 
-    progress += 2;
+    progress += 3;
     if (progress > 100) progress = 100;
 
     // cập nhật thanh progress
@@ -67,18 +67,21 @@ window.addEventListener("DOMContentLoaded", () => {
     logo.style.left = progress + "%";
 
     // checkpoint tại 35%
-    if (progress >= 35 && !checkpoint35) {
-      checkpoint35 = true;
-      paused = true;
-      text.textContent = "Đang kiểm tra thông tin phiên bản...";
-      setTimeout(() => { paused = false; }, 500);
-    }
+// checkpoint tại 35%
+if (progress >= 35 && !checkpoint35) {
+  checkpoint35 = true;
+  paused = true;
+  text.textContent = currentDict.checkVersion;
+ setTimeout(() => { paused = false; }, 500);
+
+
+}
 
     // checkpoint tại 75%
     if (progress >= 75 && !checkpoint75) {
       checkpoint75 = true;
       paused = true;
-      text.textContent = "Đang kiểm tra kết nối mạng...";
+      text.textContent = currentDict.status;
       setTimeout(() => { paused = false; }, 500);
     }
 
@@ -89,7 +92,7 @@ window.addEventListener("DOMContentLoaded", () => {
       loader.style.opacity = "0";
       setTimeout(() => {
         loader.style.display = "none";
-        document.getElementById("main-app").style.display = "block";
+        // document.getElementById("main-app").style.display = "block";
       }, 1000);
     }
   }, 100);
@@ -132,6 +135,47 @@ document.addEventListener("DOMContentLoaded", () => {
 var tableBody = document.getElementById("table-body");
 let previousMoNo = null;
 let hasNotified = true;
+let displayList = []; // danh sách EPC hiển thị (tối đa 10)
+
+function addEPCRowUnified(epc, size = "—", mono = "—") {
+  // Thêm EPC mới vào đầu mảng
+  displayList.unshift({ epc, size, mono });
+
+  // Giữ tối đa 10
+  if (displayList.length > 10) {
+    displayList.pop();
+  }
+
+  // Re-render bảng
+  renderDisplayList();
+}
+
+function renderDisplayList() {
+  tableBody.innerHTML = "";
+  displayList.forEach(item => {
+    const row = document.createElement("tr");
+
+    const epcCell = document.createElement("td");
+    epcCell.textContent = item.epc;
+
+    const sizeCell = document.createElement("td");
+    sizeCell.textContent = item.size;
+
+    const monoCell = document.createElement("td");
+    monoCell.textContent = item.mono;
+
+    const actionCell = document.createElement("td");
+    actionCell.textContent = ""; // tuỳ logic thêm xoá
+
+    row.appendChild(epcCell);
+    row.appendChild(sizeCell);
+    row.appendChild(monoCell);
+    row.appendChild(actionCell);
+
+    tableBody.appendChild(row);
+  });
+}
+
 
 // ... các đoạn xử lý khác của mày bên dưới ...
 
@@ -228,51 +272,7 @@ const failLogFile = path.join(logDir, `epc_fail_${todayStr}.log`);
 cleanOldLogs();
 
 let lastList = [];
-function checkOnlineStatus() {
-  const networkButton = document.getElementById("networkButton");
-  const statusElement = document.getElementById("status");
 
-  if (navigator.onLine) {
-    fetch("https://www.google.com", {
-      method: "HEAD",
-      cache: "no-store",
-    })
-      .then((response) => {
-        if (response.ok) {
-          statusElement.innerText = currentDict.statusNetworkOnline;
-          networkButton.classList.remove("offline");
-          networkButton.classList.add("online");
-          ipcRenderer.send("network-status", true); // Gửi trạng thái online
-        } else {
-          statusElement.innerText = currentDict.statusNetworkOffline;
-          networkButton.classList.remove("online");
-          networkButton.classList.add("offline");
-          ipcRenderer.send("network-status", false); // Gửi trạng thái offline
-        }
-      })
-      .catch(() => {
-        statusElement.innerText = currentDict.statusNetworkOffline;
-        networkButton.classList.remove("online");
-        networkButton.classList.add("offline");
-        ipcRenderer.send("network-status", false); // Gửi trạng thái offline
-      });
-  } else {
-    statusElement.innerText = currentDict.statusNetworkOffline;
-    networkButton.classList.remove("online");
-    networkButton.classList.add("offline");
-    ipcRenderer.send("network-status", false); // Gửi trạng thái offline
-  }
-}
-
-window.addEventListener("online", () => {
-  checkOnlineStatus();
-});
-window.addEventListener("offline", () => {
-  checkOnlineStatus();
-});
-
-// Update the status every 3 seconds
-setInterval(checkOnlineStatus, 5000);
 
 //**************Hiển thị thời gian************//
 function updateTime() {
@@ -306,7 +306,7 @@ async function fetchDataCount() {
 //**************TABLE***********//
 async function renderTable() {
   const data = await fetchTableData();
-
+scannedToday.clear();
   // Bước 1: Đếm tần suất mo_no
   const moNoCounts = {};
   data.forEach((item) => {
@@ -334,6 +334,7 @@ async function renderTable() {
   let colorIndex = 0;
 
   data.forEach((item) => {
+      scannedToday.add(item.EPC_Code);
     if (item.mo_no !== maxMoNo && !moNoToColorClass[item.mo_no]) {
       moNoToColorClass[item.mo_no] =
         colorClasses[colorIndex % colorClasses.length];
@@ -345,6 +346,8 @@ async function renderTable() {
   tableBody.innerHTML = "";
   data.forEach((item) => {
     const row = document.createElement("tr");
+    row.setAttribute("data-epc", item.EPC_Code);
+
     row.setAttribute("data-keyid", item.matchkeyid);
 
     const epcCell = document.createElement("td");
@@ -367,7 +370,6 @@ async function renderTable() {
       row.classList.add(colorClass);
       deleteIcon.classList.add(colorClass);
     }
-
     deleteIcon.addEventListener("click", () => {
       const matchkeyid = row.getAttribute("data-keyid");
       console.log("Deleting row with keyid:", matchkeyid);
@@ -431,6 +433,7 @@ async function deleteRow(epcCode, keyid) {
       );
 
       if (result.success) {
+        scannedToday.delete(epcCode);
         await renderTable();
         await fetchDataCount();
         epcCodeInput.focus();
@@ -468,18 +471,85 @@ epcCodeInput.addEventListener("input", () => {
     }
     // Nếu epcCode có giá trị, gọi stored procedure
     if (epcCode) {
-      addEPCRow(epcCode);
- 
-      epcCodeInput.disabled = true;
-      // Gọi hàm trong main process để xử lý stored procedure
 
+if (scannedToday.has(epcCode)) {
+  // tìm row theo data-epc, nếu ko có thì tìm theo text cột EPC
+  let row = tableBody.querySelector(`tr[data-epc="${epcCode}"]`)
+        || [...tableBody.querySelectorAll("tr")].find(r => r.cells?.[0]?.textContent === epcCode);
+
+  // kéo row lên đầu bảng
+  if (row && tableBody.firstChild !== row) tableBody.insertBefore(row, tableBody.firstChild);
+
+  // lấy size/mono từ row
+  let size = "—", mono = "—";
+  if (row) {
+    size = row.querySelector(".size")?.textContent?.trim() || row.cells?.[1]?.textContent?.trim() || "—";
+    mono = row.querySelector(".mono")?.textContent?.trim() || row.cells?.[2]?.textContent?.trim() || "—";
+  }
+
+  const notification = document.createElement("div");
+  notification.className = "notification warning ";
+  notification.innerText = `${currentDict.epcScanToday}${epcCode} - Size:${size} - ${mono}`;
+  document.body.appendChild(notification);
+  setTimeout(() => notification.remove(), 2500);
+
+  epcCodeInput.value = "";
+  return;
+}
+
+
+      // addEPCRow(epcCode);
+
+  //      if (tableBody.querySelector(`tr[data-epc="${epcCode}"]`)) {
+  //   epcCodeInput.value = "";
+  //   return;
+  // }
+ 
+      // epcCodeInput.disabled = true;
+      // Gọi hàm trong main process để xử lý stored procedure
+         addEPCRow(epcCode);
+         epcCodeInput.value="";
+        
       ipcRenderer
         .invoke("call-sp-upsert-epc", epcCode)
         .then(async (result) => {
+            // 👉 Trường hợp duplicate EPC khi offline
+  if (!result.success && result.message.includes("Duplicate EPC")) {
+    const notification = document.createElement("div");
+    notification.className = "notification warning";
+    notification.innerText = `⚠️ EPC ${epcCode} đã được lưu offline trước đó`;
+    document.body.appendChild(notification);
+    setTimeout(() => notification.remove(), 4000);
+
+    return; // ⛔ Dừng lại, không gọi renderTable, không xoá bảng
+  }
+          
+      if (!result.success && result.message.includes("Offline")) {
+  // 👉 Trường hợp offline: vẫn add row vào bảng (size/mono trống)
+  addEPCRowUnified(epcCode, "—", "—");
+  
+  const notification = document.createElement("div");
+  notification.className = "notification warning";
+  notification.innerText = `⚠️ EPC ${epcCode} đã lưu tạm (offline)`;
+  document.body.appendChild(notification);
+  setTimeout(() => notification.remove(), 4000);
+  
+  return; // thoát ra, không gọi get-infor vì offline
+}
+    addEPCRow(epcCode);
           const infor = await ipcRenderer.invoke("get-infor", epcCode);
           let size =
             infor.success && infor.record ? infor.record.size_numcode : "Lỗi";
           let mono = infor.success && infor.record ? infor.record.mo_no : "Lỗi";
+
+// 🔎 tìm đúng dòng theo data-epc
+const row = tableBody.querySelector(`tr[data-epc="${epcCode}"]`);
+if (row) {
+  row.querySelector(".size").textContent =
+    infor.success && infor.record ? infor.record.size_numcode : "—";
+  row.querySelector(".mono").textContent =
+    infor.success && infor.record ? infor.record.mo_no : "—";
+}
           if (result.success && result.returnValue == 0) {
             const notification = document.createElement("div");
             notification.className = "notification error";
@@ -618,7 +688,7 @@ epcCodeInput.addEventListener("input", () => {
           setTimeout(() => {
             successAnimation.classList.remove("show");
             successAnimation.classList.add("hidden");
-          }, 500000);
+          }, 1500); 
         })
         .catch((error) => {
           console.error("Error in stored procedure call:", error);
@@ -638,32 +708,38 @@ epcCodeInput.addEventListener("input", () => {
 // Hàm thêm EPC vào bảng ngay lập tức
 function addEPCRow(epcCode) {
   const row = document.createElement("tr");
+  row.setAttribute("data-epc", epcCode); // ✅ để tìm lại đúng EPC khi update
 
   const epcCell = document.createElement("td");
   epcCell.textContent = epcCode;
 
   const sizeCell = document.createElement("td");
-  sizeCell.textContent = ""; // Tạm thời để trống
+  sizeCell.textContent = "—"; // placeholder
+  sizeCell.classList.add("size"); // ✅ gắn class để dễ update
 
   const monoCell = document.createElement("td");
-  monoCell.textContent = ""; // Tạm thời để trống
+  monoCell.textContent = "—"; // placeholder
+  monoCell.classList.add("mono"); // ✅ gắn class để dễ update
 
   const actionCell = document.createElement("td");
   const deleteIcon = document.createElement("span");
   deleteIcon.textContent = currentDict.delete;
   deleteIcon.classList.add("delete-icon");
+  actionCell.appendChild(deleteIcon);
 
   row.appendChild(epcCell);
   row.appendChild(sizeCell);
   row.appendChild(monoCell);
   row.appendChild(actionCell);
 
+  // Thêm vào đầu bảng
   if (tableBody.firstChild) {
-    tableBody.insertBefore(row, tableBody.firstChild); // Thêm hàng vào đầu
+    tableBody.insertBefore(row, tableBody.firstChild);
   } else {
-    tableBody.appendChild(row); // Nếu bảng trống, thêm vào đầu tiên
+    tableBody.appendChild(row);
   }
 }
+
 
 function syncOfflineData() {
   const loadingIndicator = document.getElementById("loading-indicator");
@@ -674,6 +750,8 @@ function syncOfflineData() {
     .then((result) => {
       if (result && result.success) {
         // alert("Khởi động, và đồng bộ dữ liệu thành công !");
+         displayList = [];
+         renderTable();
       } else {
         console.error(
           "Error syncing offline data:",
@@ -691,16 +769,19 @@ function syncOfflineData() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   epcCodeInput.focus();
-  if (navigator.onLine) {
-    try {
-      renderTable();
-      fetchDataCount();
-      syncOfflineData(), console.log("All tasks completed successfully.");
-    } catch (error) {
-      console.error("An error occurred during initialization:", error);
+
+  try {
+    const isOnline = await ipcRenderer.invoke("get-network-status");
+    if (isOnline) {
+      await renderTable();
+      await fetchDataCount();
+      await syncOfflineData();
+      console.log("All tasks completed successfully.");
+    } else {
+      console.log("App started offline. No sync will be performed.");
     }
-  } else {
-    console.log("App started offline. No sync will be performed.");
+  } catch (error) {
+    console.error("An error occurred during initialization:", error);
   }
 });
 
@@ -859,23 +940,23 @@ function updateLastCount() {
 updateLastCount();
 
 // Cập nhật bảng tem lỗi
-function updateLastTable() {
-  lastTableBody.innerHTML = ""; // Xóa nội dung cũ
-  if (lastList.length === 0) {
-    lastTableBody.innerHTML = `<tr><td colspan="2">${currentDict.noEpcError}</td></tr>`;
-    return;
-  }
-  lastList.forEach((error, index) => {
-    const row = document.createElement("tr");
-    row.innerHTML = `
-      <td>${error}</td>
+// function updateLastTable() {
+//   lastTableBody.innerHTML = ""; // Xóa nội dung cũ
+//   if (lastList.length === 0) {
+//     lastTableBody.innerHTML = `<tr><td colspan="2">${currentDict.noEpcError}</td></tr>`;
+//     return;
+//   }
+//   lastList.forEach((error, index) => {
+//     const row = document.createElement("tr");
+//     row.innerHTML = `
+//       <td>${error}</td>
 
-    `;
-    lastTableBody.appendChild(row);
-  });
+//     `;
+//     lastTableBody.appendChild(row);
+//   });
 
-  // Thêm sự kiện xóa cho từng nút
-}
+//   // Thêm sự kiện xóa cho từng nút
+// }
 
 // Đóng modal khi bấm nút close
 closeModalLastBtn.addEventListener("click", () => {
@@ -957,17 +1038,6 @@ function removeLast(id) {
   });
 }
 
-function formatDate(date) {
-  const pad = (num, size = 2) => String(num).padStart(size, "0");
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-      date.getDate()
-    )} ` +
-    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
-      date.getSeconds()
-    )}.${pad(date.getMilliseconds(), 3)}`
-  );
-}
 
 function saveEpcIfNew(epc, callback) {
   db.findOne({ epc }, (err, doc) => {
@@ -1009,16 +1079,75 @@ async function fetchTargetQty() {
   }
 }
 
+
+
 fetchTargetQty();
 
 setInterval(() => {
   fetchTargetQty();
 }, 15 * 60 * 1000);
-const versionApp = process.env.VERSION_APP;
 
-const versionElement = document.querySelector("title");
-if (versionElement) {
-  versionElement.textContent = `SCAN EPC ${versionApp}`;
+
+const updateBtn = document.getElementById("update-btn");
+const restartButton = document.getElementById("restart-button");
+const updateContainer = document.getElementById("update-container");
+const updateMessage = document.getElementById("update-message");
+
+// Nhận tín hiệu từ main khi có bản cập nhật
+ipcRenderer.on("update_status", (e, status) => {
+  if (status === "available") {
+    updateBtn.style.display = "inline-block"; // hiện nút cập nhật
+  }
+});
+
+// Khi ấn nút cập nhật → tải update
+updateBtn.addEventListener("click", () => {
+  ipcRenderer.send("start_update_download");
+  updateBtn.innerText = currentDict.download;
+  updateBtn.disabled = true;
+});
+
+// Hiển thị tiến trình download
+ipcRenderer.on("download_progress", (e, progress) => {
+  const percent = Math.floor(progress.percent);
+  updateBtn.innerText = `⬇️ ${percent}%`;
+});
+
+// Khi tải xong → hiện thông báo + nút restart
+ipcRenderer.on("update_ready", () => {
+  updateContainer.style.display = "block";
+  updateMessage.innerText = currentDict.done;
+  restartButton.innerText = currentDict.restart;
+  restartButton.style.display = "inline-block";
+});
+
+// Ấn nút restart → cài đặt update
+restartButton.addEventListener("click", () => {
+  ipcRenderer.send("install_update");
+});
+
+
+
+async function updateNetworkStatus() {
+  const isOnline = await ipcRenderer.invoke("get-network-status");
+  const statusElement = document.getElementById("status");
+
+  if (isOnline) {
+   statusElement.innerText = currentDict.statusNetworkOnline;
+          networkButton.classList.remove("offline");
+          networkButton.classList.add("online");
+          ipcRenderer.send("network-status", true); // Gửi trạng thái online
+  } else {
+          statusElement.innerText = currentDict.statusNetworkOffline;
+          networkButton.classList.remove("online");
+          networkButton.classList.add("offline");
+          ipcRenderer.send("network-status", false); // Gửi trạng thái offline
+  }
 }
 
+// Gọi khi load app
+updateNetworkStatus();
+
+// Hoặc check định kỳ
+setInterval(updateNetworkStatus, 5000); // 10 giây 1 lần
 
