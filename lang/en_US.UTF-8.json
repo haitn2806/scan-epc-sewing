@@ -22,5 +22,11 @@
   "atTime": "At",
   "statusNetworkOnline": "Network Status: Online",
   "statusNetworkOffline": "Network Status: Offline",
-     "qty-cus" : "包装数量"
+  "qty-cus" : "包装数量",
+  "checkVersion":"Checking version information...",
+  "newVersion":"🔔 A new version is available! Do you want to update now?",
+  "download":"⏳ Downloading…",
+   "done":"✅ Update completed!",
+   "restart":"Restart to update"
+
 }

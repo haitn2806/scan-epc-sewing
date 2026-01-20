@@ -22,5 +22,10 @@
   "atTime": "时间",
   "statusNetworkOnline": "网络状态：在线",
   "statusNetworkOffline": "网络状态：离线",
-    "qty-cus" : "包装数量"
+    "qty-cus" : "包装数量",
+    "checkVersion":"正在检查版本信息...",
+    "newVersion":"🔔 有新版本可用！您要立即更新吗？",
+    "download":"⏳ 正在下载…",
+    "done":"✅ 更新已完成！",
+    "restart":"重新启动以更新"
 }
